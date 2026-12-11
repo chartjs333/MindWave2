@@ -71,7 +71,7 @@ public final class MainActivity extends Activity {
     recordButton=small("Запись",buttons,()->record());
     pauseButton=small("Пауза",buttons,()->pause());
     stopButton=small("Стоп",buttons,()->stopSession());
-    trace=new LiveEegView(this,samples,times,markerStarts);column.addView(trace);
+    trace=new LiveEegView(this,samples,times,markerStarts,artifacts,this::flagArtifactRange);column.addView(trace);
     bandView=new BandPowerView(this,lastBands);column.addView(bandView);
     excludeArtifacts=new CheckBox(this);
     excludeArtifacts.setText("Не учитывать возможные артефакты");
@@ -303,6 +303,17 @@ public final class MainActivity extends Activity {
         d.dismiss();analyze();
       }).setNegativeButton("Отмена",null).show();
   }
+  private void flagArtifactRange(int a,int b){
+    if(recording){status.setText("Остановите запись перед выделением артефакта");return;}
+    if(folder==null||a<0||b>artifacts.size()||a>=b){status.setText("Неверные границы артефакта");return;}
+    try{
+      for(int i=a;i<b;i++)artifacts.set(i,true);
+      try(BufferedWriter out=new BufferedWriter(new FileWriter(new File(folder,"manual_artifacts.csv"),true))){
+        out.write(a+","+b+",manual,"+System.currentTimeMillis()+"\n");
+      }
+      trace.invalidate();status.setText("Артефакт: отсчёты "+a+"–"+b);analyze();
+    }catch(IOException ex){status.setText("Ошибка сохранения артефакта: "+ex.getMessage());}
+  }
   private void markArtifact(){
     if(recording){status.setText("Отмечайте артефакты после Стоп");return;}
     if(samples.size()<2){status.setText("Нет данных для отметки");return;}
@@ -315,12 +326,7 @@ public final class MainActivity extends Activity {
         try{
           int a=Integer.parseInt(from.getText().toString());
           int b=Integer.parseInt(to.getText().toString());
-          if(a<0 || b>artifacts.size() || a>=b)throw new IllegalArgumentException("Неверные границы");
-          for(int i=a;i<b;i++)artifacts.set(i,true);
-          try(BufferedWriter out=new BufferedWriter(new FileWriter(new File(folder,"manual_artifacts.csv"),true))){
-            out.write(a+","+b+",manual,"+System.currentTimeMillis()+"\n");
-          }
-          status.setText("Артефакт отмечен, пересчитайте анализ");analyze();
+          flagArtifactRange(a,b);
         }catch(Exception error){status.setText("Ошибка границ: "+error.getMessage());}
       }).setNegativeButton("Отмена",null).show();
   }
