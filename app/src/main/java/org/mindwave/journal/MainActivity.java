@@ -30,7 +30,7 @@ public final class MainActivity extends Activity {
   private final Random rng=new Random();
   private TextView status, analysis;
   private LinearLayout spectrumPanel;
-  private EditText patient, purpose;
+  private EditText patient, purpose, zone, stateField, actionField;
   private Button markButton,recordButton,pauseButton,stopButton;
   private BluetoothSocket socket;
   private volatile boolean receiving=false,demo=false;
@@ -59,6 +59,10 @@ public final class MainActivity extends Activity {
     TextView title=new TextView(this);title.setTextSize(23);title.setText("MindWave EEG Journal");column.addView(title);
     patient=field("Пациент, пусто = no patient",column);
     purpose=field("Цель исследования",column);
+    zone=field("Номер зоны (по умолчанию 1)",column);zone.setText("1");
+    stateField=field("Состояние (например, глаза открыты)",column);
+    actionField=field("Действие (например, сжатие кисти)",column);
+    button("Изменить зону / состояние / действие",column,()->setSessionContext());
     status=label("Подключите MindWave Mobile 2 или выберите демо",column);
     button("Найти сопряжённый MindWave",column,()->scan());
     button("Демо",column,()->startDemo());
@@ -211,6 +215,9 @@ public final class MainActivity extends Activity {
       try(BufferedWriter out=new BufferedWriter(new FileWriter(new File(folder,"metadata.txt")))){
         out.write("patient="+(patient.length()==0?"no patient":patient.getText())+"\n");
         out.write("purpose="+purpose.getText()+"\n");
+        out.write("study_date="+new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date())+"\n");
+        out.write("start_unix_ms="+System.currentTimeMillis()+"\n");
+        out.write("zone="+zone.getText()+"\n");
       }
       samples.clear();times.clear();artifacts.clear();markerStarts.clear();markers.clear();number=1;recording=true;paused=false;
       trace.invalidate();
@@ -246,6 +253,17 @@ public final class MainActivity extends Activity {
     try{events.write(m.id+","+m.start+","+m.timestamp+"\n");events.flush();}
     catch(IOException ex){status.setText(ex.toString());}
     status.setText("Метка М"+m.id);buttonState();
+  }
+  private void setSessionContext(){
+    if(!recording){status.setText("Условия применятся при следующей записи");return;}
+    String z=zone.getText().toString().trim();
+    if(z.isEmpty())z="1";
+    String state=stateField.getText().toString().replace(",",";").replace("\n"," ");
+    String action=actionField.getText().toString().replace(",",";").replace("\n"," ");
+    logEvent("ZONE_"+z);
+    logEvent("STATE_"+state);
+    logEvent("ACTION_"+action);
+    status.setText("Контекст исследования сохранён для "+samples.size()+" отсчёта");
   }
   private void logEvent(String type){
     if(eventJournal==null||!recording)return;
