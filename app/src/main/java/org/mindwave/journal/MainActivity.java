@@ -33,7 +33,7 @@ public final class MainActivity extends Activity {
   private int referenceInterval=0;
   private boolean previousComparison=false;
   private double phase=0;
-  private BufferedWriter raw,events;
+  private BufferedWriter raw,events,eventJournal;
   private File folder;
   private static final UUID SPP=UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
   private static class Marker {
@@ -85,7 +85,7 @@ public final class MainActivity extends Activity {
     b.setOnClickListener(v->action.run());return b;
   }
   private void buttonState(){
-    markButton.setEnabled(recording&&!paused);
+    markButton.setEnabled(recording);
     recordButton.setEnabled(!recording||paused);
     pauseButton.setEnabled(recording&&!paused);
     stopButton.setEnabled(recording);
@@ -166,7 +166,7 @@ public final class MainActivity extends Activity {
     ui.removeCallbacks(demoTick);ui.post(demoTick);
   }
   private void record(){
-    if(recording){paused=false;buttonState();status.setText("Запись продолжена");return;}
+    if(recording){paused=false;logEvent("RESUME");buttonState();status.setText("Запись продолжена");return;}
     if(!demo&&(socket==null||!socket.isConnected())){
       status.setText("Подключите гарнитуру или включите демо");return;
     }
@@ -177,6 +177,8 @@ public final class MainActivity extends Activity {
       raw=new BufferedWriter(new FileWriter(new File(folder,"raw.csv")));
       events=new BufferedWriter(new FileWriter(new File(folder,"markers.csv")));
       raw.write("index,unix_time_ms,adc,signal_quality\n");
+      eventJournal=new BufferedWriter(new FileWriter(new File(folder,"system_events.csv")));
+      eventJournal.write("type,unix_time_ms,elapsed_realtime_ns,next_sample_index\n");
       events.write("marker,at_index,unix_time_ms\n");
       try(BufferedWriter out=new BufferedWriter(new FileWriter(new File(folder,"metadata.txt")))){
         out.write("patient="+(patient.length()==0?"no patient":patient.getText())+"\n");
@@ -184,7 +186,7 @@ public final class MainActivity extends Activity {
       }
       samples.clear();times.clear();artifacts.clear();markerStarts.clear();markers.clear();number=1;recording=true;paused=false;
       trace.invalidate();
-      status.setText("Сеанс "+id);buttonState();
+      status.setText("Сеанс "+id);logEvent("START");buttonState();
     }catch(Exception ex){status.setText("Ошибка записи: "+ex.getMessage());}
   }
   private void sample(int adc){
@@ -200,17 +202,25 @@ public final class MainActivity extends Activity {
     }catch(IOException ex){status.setText("Ошибка файла: "+ex.getMessage());}
   }
   private void mark(){
-    if(!recording||paused)return;
+    if(!recording)return;
     Marker m=new Marker(number++,samples.size(),System.currentTimeMillis());markers.add(m);markerStarts.add(m.start);trace.invalidate();
     try{events.write(m.id+","+m.start+","+m.timestamp+"\n");events.flush();}
     catch(IOException ex){status.setText(ex.toString());}
     status.setText("Метка М"+m.id);buttonState();
   }
-  private void pause(){if(recording){paused=true;status.setText("Пауза");buttonState();}}
+  private void logEvent(String type){
+    if(eventJournal==null||!recording)return;
+    try {
+      eventJournal.write(type+","+System.currentTimeMillis()+","+
+        SystemClock.elapsedRealtimeNanos()+","+samples.size()+"\n");
+      eventJournal.flush();
+    } catch(IOException ex){status.setText("Ошибка журнала: "+ex.getMessage());}
+  }
+  private void pause(){if(recording){logEvent("PAUSE");paused=true;status.setText("Пауза");buttonState();}}
   private void stopSession(){
     if(!recording)return;
-    recording=false;paused=false;
-    try{raw.close();events.close();}catch(Exception ignored){}
+    logEvent("STOP");recording=false;paused=false;
+    try{raw.close();events.close();if(eventJournal!=null)eventJournal.close();}catch(Exception ignored){}
     buttonState();status.setText("Сеанс сохранён: "+samples.size()+" отсчётов");
     if(!markers.isEmpty())editComments();
   }
