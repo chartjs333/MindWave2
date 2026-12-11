@@ -24,6 +24,7 @@ public final class MainActivity extends Activity {
   private final ArrayList<Marker> markers=new ArrayList<>();
   private final Random rng=new Random();
   private TextView status, analysis;
+  private LinearLayout spectrumPanel;
   private EditText patient, purpose;
   private Button markButton,recordButton,pauseButton,stopButton;
   private BluetoothSocket socket;
@@ -67,6 +68,7 @@ public final class MainActivity extends Activity {
     button("Анализ AR между маркерами",column,()->analyze());
     button("Сравнить интервалы из двух сеансов",column,()->chooseArchiveComparison());
     analysis=label("Метки разделяют интервалы. AR(p) выбирается по BIC.",column);
+    spectrumPanel=new LinearLayout(this);spectrumPanel.setOrientation(1);column.addView(spectrumPanel);
     buttonState();
     if(Build.VERSION.SDK_INT>=31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED)
       requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},5);
@@ -327,6 +329,12 @@ public final class MainActivity extends Activity {
       try{
         SignalAnalysis.IntervalReport x=a.analyze(i,sec,20,exclude);
         SignalAnalysis.IntervalReport y=b.analyze(j,sec,20,exclude);
+        int fromA=a.markers.get(i).sample,toA=a.markers.get(i+1).sample;
+        int fromB=b.markers.get(j).sample,toB=b.markers.get(j+1).sample;
+        SignalAnalysis.Spectrum spectrumA=SignalAnalysis.spectrumOfInterval(
+          a.eeg,a.unixTimeMs,a.suspectedArtifacts,fromA,toA,512,512*sec,exclude);
+        SignalAnalysis.Spectrum spectrumB=SignalAnalysis.spectrumOfInterval(
+          b.eeg,b.unixTimeMs,b.suspectedArtifacts,fromB,toB,512,512*sec,exclude);
         StringBuilder output=new StringBuilder("Сравнение "+a.patient+"\n");
         output.append("A: ").append(a.id).append(" / ").append(a.intervalName(i)).append("\n");
         output.append("B: ").append(b.id).append(" / ").append(b.intervalName(j)).append("\n");
@@ -348,7 +356,13 @@ public final class MainActivity extends Activity {
           output.append(delta>0?"Порядок AR возрос.":(delta<0?"Порядок AR снизился.":"Порядок AR не изменился."));
         }
         output.append("\nИсследовательское сравнение, не клинический вывод.");
-        ui.post(()->analysis.setText(output.toString()));
+        ui.post(()->{
+          analysis.setText(output.toString());
+          spectrumPanel.removeAllViews();
+          if(spectrumA!=null && spectrumB!=null)
+            spectrumPanel.addView(new SpectrumChartView(this,spectrumA,spectrumB));
+          else spectrumPanel.addView(label("Недостаточно непрерывных участков для двух спектров.",spectrumPanel));
+        });
       }catch(Exception ex){ui.post(()->analysis.setText("Ошибка сравнения: "+ex.getMessage()));}
     },"archive-compare").start();
   }
