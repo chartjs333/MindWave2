@@ -230,7 +230,7 @@ public final class MainActivity extends Activity {
   private void analyze(){
     if(recording){analysis.setText("Остановите запись перед анализом");return;}
     if(markers.size()<2){analysis.setText("Поставьте не менее двух меток для расчёта интервалов");return;}
-    StringBuilder sb=new StringBuilder("AR(p) по BIC; максимум p=20.\\n");
+    StringBuilder sb=new StringBuilder("AR(p) по BIC; максимум p=20.\n");
     int count=markers.size()-1;Integer[] orders=new Integer[count];
     for(int i=0;i<count;i++){
       Marker a=markers.get(i),b=markers.get(i+1);
@@ -240,13 +240,13 @@ public final class MainActivity extends Activity {
       for(int j=0;j<n;j++)part[j]=samples.get(a.start+j);
       try {orders[i]=ArAnalysis.select(part,20).order;}
       catch(Exception ex){sb.append("М").append(a.id).append("–М").append(b.id)
-        .append(": ошибка: ").append(ex.getMessage()).append("\\n");}
+        .append(": ошибка: ").append(ex.getMessage()).append("\n");}
     }
     int ref=Math.min(referenceInterval,count-1);
     for(int i=0;i<count;i++){
       Marker a=markers.get(i),b=markers.get(i+1);
       sb.append("М").append(a.id).append("–М").append(b.id).append(": ");
-      if(orders[i]==null){sb.append("недостаточно качественных отсчётов\\n");continue;}
+      if(orders[i]==null){sb.append("недостаточно качественных отсчётов\n");continue;}
       int compareTo=previousComparison?i-1:ref;
       sb.append("AR(").append(orders[i]).append(")");
       if(compareTo>=0 && orders[compareTo]!=null){
@@ -254,7 +254,7 @@ public final class MainActivity extends Activity {
         sb.append(", Δp = ").append(delta>=0?"+":"").append(delta)
           .append(previousComparison?" к предыдущему":" к эталону");
       }else sb.append(", сравнение недоступно");
-      sb.append("\\n");
+      sb.append("\n");
     }
     sb.append("Исследовательские оценки, не медицинское заключение.");
     analysis.setText(sb.toString());
