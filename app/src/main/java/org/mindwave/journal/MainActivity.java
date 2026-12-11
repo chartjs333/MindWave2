@@ -24,6 +24,8 @@ public final class MainActivity extends Activity {
   private volatile boolean receiving=false,demo=false;
   private boolean recording=false,paused=false;
   private int number=1, quality=-1;
+  private int referenceInterval=0;
+  private boolean previousComparison=false;
   private double phase=0;
   private BufferedWriter raw,events;
   private File folder;
@@ -49,6 +51,7 @@ public final class MainActivity extends Activity {
     recordButton=small("Запись",buttons,()->record());
     pauseButton=small("Пауза",buttons,()->pause());
     stopButton=small("Стоп",buttons,()->stopSession());
+    button("Выбрать эталон и способ сравнения",column,()->chooseComparison());
     button("Анализ AR между маркерами",column,()->analyze());
     analysis=label("Метки разделяют интервалы. AR(p) выбирается по BIC.",column);
     buttonState();
@@ -208,24 +211,50 @@ public final class MainActivity extends Activity {
         }catch(IOException ex){status.setText(ex.toString());}
       }).setNegativeButton("Пропустить",null).show();
   }
+  private void chooseComparison(){
+    if(markers.size()<2){analysis.setText("Для выбора эталона требуется не менее двух меток");return;}
+    ArrayList<String> names=new ArrayList<>();
+    for(int i=0;i<markers.size()-1;i++)
+      names.add("М"+markers.get(i).id+"–М"+markers.get(i+1).id);
+    String[] options={"Относительно эталона","Относительно предыдущего интервала"};
+    new AlertDialog.Builder(this).setTitle("Способ сравнения")
+      .setSingleChoiceItems(options,previousComparison?1:0,(dialog,mode)->{
+        previousComparison=(mode==1);dialog.dismiss();
+        if(previousComparison){analyze();return;}
+        new AlertDialog.Builder(this).setTitle("Эталонный интервал")
+          .setSingleChoiceItems(names.toArray(new String[0]),referenceInterval,(d,selected)->{
+            referenceInterval=selected;d.dismiss();analyze();
+          }).setNegativeButton("Отмена",null).show();
+      }).setNegativeButton("Отмена",null).show();
+  }
   private void analyze(){
     if(recording){analysis.setText("Остановите запись перед анализом");return;}
     if(markers.size()<2){analysis.setText("Поставьте не менее двух меток для расчёта интервалов");return;}
-    StringBuilder sb=new StringBuilder("AR(p) по BIC; максимум p=20.\n");
-    Integer base=null;
-    for(int i=0;i<markers.size()-1;i++){
+    StringBuilder sb=new StringBuilder("AR(p) по BIC; максимум p=20.\\n");
+    int count=markers.size()-1;Integer[] orders=new Integer[count];
+    for(int i=0;i<count;i++){
       Marker a=markers.get(i),b=markers.get(i+1);
       int n=b.start-a.start;
-      if(n<140){sb.append("М").append(a.id).append("–М").append(b.id).append(": мало отсчётов\n");continue;}
+      if(n<140)continue;
       double[] part=new double[n];
       for(int j=0;j<n;j++)part[j]=samples.get(a.start+j);
-      try{
-        ArAnalysis.Result result=ArAnalysis.select(part,20);
-        if(base==null)base=result.order;
-        sb.append("М").append(a.id).append("–М").append(b.id)
-          .append(": AR(").append(result.order).append("), Δ к базовому = ")
-          .append(result.order-base).append("\n");
-      }catch(Exception ex){sb.append(ex.getMessage()).append("\n");}
+      try {orders[i]=ArAnalysis.select(part,20).order;}
+      catch(Exception ex){sb.append("М").append(a.id).append("–М").append(b.id)
+        .append(": ошибка: ").append(ex.getMessage()).append("\\n");}
+    }
+    int ref=Math.min(referenceInterval,count-1);
+    for(int i=0;i<count;i++){
+      Marker a=markers.get(i),b=markers.get(i+1);
+      sb.append("М").append(a.id).append("–М").append(b.id).append(": ");
+      if(orders[i]==null){sb.append("недостаточно качественных отсчётов\\n");continue;}
+      int compareTo=previousComparison?i-1:ref;
+      sb.append("AR(").append(orders[i]).append(")");
+      if(compareTo>=0 && orders[compareTo]!=null){
+        int delta=orders[i]-orders[compareTo];
+        sb.append(", Δp = ").append(delta>=0?"+":"").append(delta)
+          .append(previousComparison?" к предыдущему":" к эталону");
+      }else sb.append(", сравнение недоступно");
+      sb.append("\\n");
     }
     sb.append("Исследовательские оценки, не медицинское заключение.");
     analysis.setText(sb.toString());
