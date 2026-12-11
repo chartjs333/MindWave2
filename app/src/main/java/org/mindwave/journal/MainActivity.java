@@ -4,6 +4,10 @@ import android.Manifest;
 import android.app.*;
 import android.bluetooth.*;
 import android.content.pm.PackageManager;
+import android.content.Intent;
+import android.net.Uri;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
@@ -39,6 +43,8 @@ public final class MainActivity extends Activity {
   private final int[] lastBands=new int[8];
   private int attention=-1,meditation=-1;
   private File folder;
+  private File selectedExportFolder;
+  private static final int EXPORT_ZIP_REQUEST=701;
   private static final UUID SPP=UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
   private static class Marker {
     final int id,start;final long timestamp;
@@ -71,6 +77,7 @@ public final class MainActivity extends Activity {
     button("Выбрать эталон и способ сравнения",column,()->chooseComparison());
     button("Анализ AR между маркерами",column,()->analyze());
     button("Сравнить интервалы из двух сеансов",column,()->chooseArchiveComparison());
+    button("Экспорт сеанса в ZIP",column,()->chooseExportSession());
     analysis=label("Метки разделяют интервалы. AR(p) выбирается по BIC.",column);
     spectrumPanel=new LinearLayout(this);spectrumPanel.setOrientation(1);column.addView(spectrumPanel);
     buttonState();
@@ -314,6 +321,51 @@ public final class MainActivity extends Activity {
             referenceInterval=selected;d.dismiss();analyze();
           }).setNegativeButton("Отмена",null).show();
       }).setNegativeButton("Отмена",null).show();
+  }
+  private void chooseExportSession(){
+    String patientId=patient.getText().toString().trim();
+    if(patientId.isEmpty())patientId="no patient";
+    List<File> matches=SessionArchive.listForPatient(
+      new File(getExternalFilesDir(null),"sessions"),patientId);
+    if(matches.isEmpty()){status.setText("Сеансов для экспорта нет");return;}
+    String[] labels=new String[matches.size()];
+    for(int i=0;i<matches.size();i++)labels[i]=matches.get(i).getName();
+    new AlertDialog.Builder(this).setTitle("Экспорт ZIP · "+patientId)
+      .setItems(labels,(d,i)->{
+        selectedExportFolder=matches.get(i);
+        Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        save.addCategory(Intent.CATEGORY_OPENABLE);
+        save.setType("application/zip");
+        save.putExtra(Intent.EXTRA_TITLE,"EEG_"+selectedExportFolder.getName()+".zip");
+        startActivityForResult(save,EXPORT_ZIP_REQUEST);
+      }).setNegativeButton("Отмена",null).show();
+  }
+  @Override protected void onActivityResult(int request,int result,Intent data){
+    super.onActivityResult(request,result,data);
+    if(request!=EXPORT_ZIP_REQUEST||result!=RESULT_OK||data==null||
+        data.getData()==null||selectedExportFolder==null)return;
+    Uri destination=data.getData();File source=selectedExportFolder;
+    status.setText("Экспортирую "+source.getName()+"...");
+    new Thread(()->{
+      try(OutputStream output=getContentResolver().openOutputStream(destination)){
+        if(output==null)throw new IOException("Не удалось открыть файл назначения");
+        try(ZipOutputStream zip=new ZipOutputStream(output)){
+          File[] children=source.listFiles();
+          if(children==null)throw new IOException("Пустой сеанс");
+          byte[] buffer=new byte[16384];
+          for(File file:children)if(file.isFile()){
+            ZipEntry entry=new ZipEntry(file.getName());zip.putNextEntry(entry);
+            try(InputStream input=new FileInputStream(file)){
+              int n;while((n=input.read(buffer))!=-1)zip.write(buffer,0,n);
+            }
+            zip.closeEntry();
+          }
+        }
+        ui.post(()->status.setText("ZIP экспортирован: "+source.getName()));
+      }catch(Exception ex){
+        ui.post(()->status.setText("Ошибка экспорта: "+ex.getMessage()));
+      }
+    },"zip-export").start();
   }
   private interface IntervalSelected { void selected(int index); }
   private void chooseArchiveComparison(){
