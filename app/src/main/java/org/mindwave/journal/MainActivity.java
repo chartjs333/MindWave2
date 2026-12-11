@@ -65,6 +65,7 @@ public final class MainActivity extends Activity {
     button("Выбрать окно анализа (2 / 4 / 8 с)",column,()->chooseWindow());
     button("Выбрать эталон и способ сравнения",column,()->chooseComparison());
     button("Анализ AR между маркерами",column,()->analyze());
+    button("Сравнить интервалы из двух сеансов",column,()->chooseArchiveComparison());
     analysis=label("Метки разделяют интервалы. AR(p) выбирается по BIC.",column);
     buttonState();
     if(Build.VERSION.SDK_INT>=31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED)
@@ -282,6 +283,74 @@ public final class MainActivity extends Activity {
             referenceInterval=selected;d.dismiss();analyze();
           }).setNegativeButton("Отмена",null).show();
       }).setNegativeButton("Отмена",null).show();
+  }
+  private interface IntervalSelected { void selected(int index); }
+  private void chooseArchiveComparison(){
+    String patientId=patient.getText().toString().trim();
+    if(patientId.isEmpty())patientId="no patient";
+    List<File> all=SessionArchive.listForPatient(
+      new File(getExternalFilesDir(null),"sessions"),patientId);
+    if(all.isEmpty()){analysis.setText("В архиве нет сеансов для "+patientId);return;}
+    String[] captions=new String[all.size()];
+    for(int i=0;i<all.size();i++)captions[i]=all.get(i).getName();
+    new AlertDialog.Builder(this).setTitle("Сеанс A — "+patientId)
+      .setItems(captions,(d,first)->new AlertDialog.Builder(this)
+        .setTitle("Сеанс B — "+patient.getText())
+        .setItems(captions,(dialog,second)->loadComparison(all.get(first),all.get(second)))
+        .setNegativeButton("Отмена",null).show())
+      .setNegativeButton("Отмена",null).show();
+  }
+  private void loadComparison(File a,File b){
+    analysis.setText("Читаю сеансы из архива...");
+    new Thread(()->{
+      try{
+        SessionArchive.Session left=SessionArchive.read(a),right=SessionArchive.read(b);
+        ui.post(()->pickInterval(left,"Интервал сеанса A",i->
+          pickInterval(right,"Интервал сеанса B",j->
+            runComparison(left,right,i,j))));
+      }catch(Exception ex){ui.post(()->analysis.setText("Ошибка архива: "+ex.getMessage()));}
+    },"archive-read").start();
+  }
+  private void pickInterval(SessionArchive.Session s,String title,IntervalSelected selected){
+    int count=s.markers.size()-1;
+    if(count<1){analysis.setText("Для сеанса "+s.id+" нужны минимум две метки");return;}
+    String[] captions=new String[count];
+    for(int i=0;i<count;i++)captions[i]=s.intervalName(i);
+    new AlertDialog.Builder(this).setTitle(title)
+      .setItems(captions,(dialog,index)->selected.selected(index))
+      .setNegativeButton("Отмена",null).show();
+  }
+  private void runComparison(SessionArchive.Session a,SessionArchive.Session b,int i,int j){
+    int sec=windowSeconds;boolean exclude=excludeArtifacts.isChecked();
+    analysis.setText("Сравниваю выбранные интервалы...");
+    new Thread(()->{
+      try{
+        SignalAnalysis.IntervalReport x=a.analyze(i,sec,20,exclude);
+        SignalAnalysis.IntervalReport y=b.analyze(j,sec,20,exclude);
+        StringBuilder output=new StringBuilder("Сравнение "+a.patient+"\n");
+        output.append("A: ").append(a.id).append(" / ").append(a.intervalName(i)).append("\n");
+        output.append("B: ").append(b.id).append(" / ").append(b.intervalName(j)).append("\n");
+        output.append("Окно ").append(sec).append(" с; без артефактов: ").append(exclude).append("\n");
+        if(x.medianOrder==null||y.medianOrder==null){
+          output.append("Недостаточно непрерывного сигнала для AR-анализа.");
+        }else{
+          int delta=y.medianOrder-x.medianOrder;
+          output.append("Порядок AR: ").append(x.medianOrder)
+            .append(" → ").append(y.medianOrder).append(" (Δ=")
+            .append(delta>=0?"+":"").append(delta).append(")\n");
+          output.append("Нулевой переход ACF: ")
+            .append(x.firstAcfZeroLag).append(" → ").append(y.firstAcfZeroLag).append(" отсчётов\n");
+          output.append("Пик Фурье: ")
+            .append(String.format(Locale.US,"%.2f → %.2f Гц",x.peakFrequencyHz,y.peakFrequencyHz))
+            .append("\n");
+          output.append("Принятых окон: ").append(x.acceptedWindows).append(" / ")
+            .append(y.acceptedWindows).append("\n");
+          output.append(delta>0?"Порядок AR возрос.":(delta<0?"Порядок AR снизился.":"Порядок AR не изменился."));
+        }
+        output.append("\nИсследовательское сравнение, не клинический вывод.");
+        ui.post(()->analysis.setText(output.toString()));
+      }catch(Exception ex){ui.post(()->analysis.setText("Ошибка сравнения: "+ex.getMessage()));}
+    },"archive-compare").start();
   }
   private void analyze(){
     if(recording){analysis.setText("Сначала завершите запись кнопкой Стоп");return;}
