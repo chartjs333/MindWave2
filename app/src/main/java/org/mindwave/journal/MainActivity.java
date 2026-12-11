@@ -433,6 +433,11 @@ public final class MainActivity extends Activity {
     analysis.setText("Сравниваю выбранные интервалы...");
     new Thread(()->{
       try{
+        if(!a.source.equals(b.source)){
+          ui.post(()->analysis.setText("Сравнение заблокировано: разные источники данных ("+
+            a.source+" и "+b.source+"). Синтетические данные нельзя сравнивать с реальной ЭЭГ."));
+          return;
+        }
         SignalAnalysis.IntervalReport x=a.analyze(i,sec,20,exclude);
         SignalAnalysis.IntervalReport y=b.analyze(j,sec,20,exclude);
         int fromA=a.markers.get(i).sample,toA=a.markers.get(i+1).sample;
