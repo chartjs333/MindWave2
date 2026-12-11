@@ -251,7 +251,7 @@ public final class MainActivity extends Activity {
           if(a<0 || b>artifacts.size() || a>=b)throw new IllegalArgumentException("Неверные границы");
           for(int i=a;i<b;i++)artifacts.set(i,true);
           try(BufferedWriter out=new BufferedWriter(new FileWriter(new File(folder,"manual_artifacts.csv"),true))){
-            out.write(a+","+b+",manual,"+System.currentTimeMillis()+"\\n");
+            out.write(a+","+b+",manual,"+System.currentTimeMillis()+"\n");
           }
           status.setText("Артефакт отмечен, пересчитайте анализ");analyze();
         }catch(Exception error){status.setText("Ошибка границ: "+error.getMessage());}
@@ -274,35 +274,46 @@ public final class MainActivity extends Activity {
       }).setNegativeButton("Отмена",null).show();
   }
   private void analyze(){
-    if(recording){analysis.setText("Остановите запись перед анализом");return;}
-    if(markers.size()<2){analysis.setText("Поставьте не менее двух меток для расчёта интервалов");return;}
-    StringBuilder sb=new StringBuilder("AR(p) по BIC; максимум p=20.\n");
-    int count=markers.size()-1;Integer[] orders=new Integer[count];
+    if(recording){analysis.setText("Сначала завершите запись кнопкой Стоп");return;}
+    if(markers.size()<2){analysis.setText("Для сравнения необходимы минимум две метки");return;}
+    int n=samples.size();double[] x=new double[n];long[] t=new long[n];boolean[] mask=new boolean[n];
+    for(int i=0;i<n;i++){x[i]=samples.get(i);t[i]=times.get(i);mask[i]=artifacts.get(i);}
+    int count=markers.size()-1,window=windowSeconds*512, maxOrder=20;
+    boolean exclude=excludeArtifacts.isChecked();
+    SignalAnalysis.IntervalReport[] reports=new SignalAnalysis.IntervalReport[count];
+    StringBuilder sb=new StringBuilder("Окно: "+windowSeconds+" с; AR(p) по BIC; максимум p="+maxOrder);
+    sb.append(exclude?"; артефакты исключены.\n":"; артефакты учтены.\n");
     for(int i=0;i<count;i++){
       Marker a=markers.get(i),b=markers.get(i+1);
-      int n=b.start-a.start;
-      if(n<140)continue;
-      double[] part=new double[n];
-      for(int j=0;j<n;j++)part[j]=samples.get(a.start+j);
-      try {orders[i]=ArAnalysis.select(part,20).order;}
-      catch(Exception ex){sb.append("М").append(a.id).append("–М").append(b.id)
-        .append(": ошибка: ").append(ex.getMessage()).append("\n");}
+      try{
+        reports[i]=SignalAnalysis.analyzeInterval(x,t,mask,a.start,b.start,
+          512.0,window,maxOrder,exclude);
+      }catch(Exception ex){sb.append("М").append(a.id).append("–М").append(b.id)
+        .append(": ").append(ex.getMessage()).append("\n");}
     }
-    int ref=Math.min(referenceInterval,count-1);
+    int reference=Math.min(referenceInterval,count-1);
     for(int i=0;i<count;i++){
       Marker a=markers.get(i),b=markers.get(i+1);
       sb.append("М").append(a.id).append("–М").append(b.id).append(": ");
-      if(orders[i]==null){sb.append("недостаточно качественных отсчётов\n");continue;}
-      int compareTo=previousComparison?i-1:ref;
-      sb.append("AR(").append(orders[i]).append(")");
-      if(compareTo>=0 && orders[compareTo]!=null){
-        int delta=orders[i]-orders[compareTo];
-        sb.append(", Δp = ").append(delta>=0?"+":"").append(delta)
-          .append(previousComparison?" к предыдущему":" к эталону");
-      }else sb.append(", сравнение недоступно");
+      SignalAnalysis.IntervalReport r=reports[i];
+      if(r==null||r.medianOrder==null){
+        sb.append("не хватает непрерывного сигнала для окна "+windowSeconds+" с\n");continue;
+      }
+      sb.append("AR(").append(r.medianOrder).append(")");
+      int other=previousComparison?i-1:reference;
+      if(other>=0 && reports[other]!=null && reports[other].medianOrder!=null){
+        int delta=r.medianOrder-reports[other].medianOrder;
+        sb.append(", Δp=").append(delta>=0?"+":"").append(delta);
+        sb.append(previousComparison?" к предыдущему":" к эталону М"+markers.get(other).id);
+      }
+      sb.append(", окон: ").append(r.acceptedWindows);
+      if(r.firstAcfZeroLag!=null)sb.append(", первый нуль ACF: ").append(r.firstAcfZeroLag);
+      if(Double.isFinite(r.peakFrequencyHz))sb.append(", пик: ")
+        .append(String.format(Locale.US,"%.2f Гц",r.peakFrequencyHz));
       sb.append("\n");
     }
-    sb.append("Исследовательские оценки, не медицинское заключение.");
+    sb.append("Границы разрывов/пауз учитываются, исходная ЭЭГ не изменяется.\n");
+    sb.append("Исследовательские результаты, не медицинское заключение.");
     analysis.setText(sb.toString());
   }
   @Override protected void onDestroy(){
