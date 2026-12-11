@@ -20,15 +20,15 @@ public final class SessionArchive {
         }
     }
     public static final class Session {
-        public final String id, patient, purpose;
+        public final String id, patient, purpose, source;
         public final double[] eeg;
         public final long[] unixTimeMs;
         public final boolean[] suspectedArtifacts;
         public final List<Boundary> markers;
-        Session(String id,String patient,String purpose,
+        Session(String id,String patient,String purpose,String source,
                 double[] eeg,long[] unixTimeMs,boolean[] suspectedArtifacts,
                 List<Boundary> markers){
-            this.id=id;this.patient=patient;this.purpose=purpose;
+            this.id=id;this.patient=patient;this.purpose=purpose;this.source=source;
             this.eeg=eeg;this.unixTimeMs=unixTimeMs;this.suspectedArtifacts=suspectedArtifacts;
             this.markers=markers;
         }
@@ -119,13 +119,14 @@ public final class SessionArchive {
             }
         }
         Collections.sort(marks,(m1,m2)->Integer.compare(m1.sample,m2.sample));
-        String purpose="";
+        String purpose="",source="UNKNOWN";
         File meta=new File(dir,"metadata.txt");
         if(meta.isFile())try(BufferedReader r=new BufferedReader(new FileReader(meta))){
-            String line;while((line=r.readLine())!=null)if(line.startsWith("purpose=")){
-                purpose=line.substring(8);break;
+            String line;while((line=r.readLine())!=null){
+                if(line.startsWith("purpose="))purpose=line.substring(8);
+                else if(line.startsWith("source="))source=line.substring(7);
             }
         }
-        return new Session(dir.getName(),getPatient(dir),purpose,eeg,t,a,marks);
+        return new Session(dir.getName(),getPatient(dir),purpose,source,eeg,t,a,marks);
     }
 }
