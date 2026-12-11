@@ -361,7 +361,7 @@ public final class MainActivity extends Activity {
           spectrumPanel.removeAllViews();
           if(spectrumA!=null && spectrumB!=null)
             spectrumPanel.addView(new SpectrumChartView(this,spectrumA,spectrumB));
-          else spectrumPanel.addView(label("Недостаточно непрерывных участков для двух спектров.",spectrumPanel));
+          else label("Недостаточно непрерывных участков для двух спектров.",spectrumPanel);
         });
       }catch(Exception ex){ui.post(()->analysis.setText("Ошибка сравнения: "+ex.getMessage()));}
     },"archive-compare").start();
