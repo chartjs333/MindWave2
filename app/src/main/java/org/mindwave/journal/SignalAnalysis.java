@@ -145,6 +145,76 @@ public final class SignalAnalysis {
                 new Peak(bestBin*fs/n,bestP,fs/n);
     }
 
+    public static final class Spectrum {
+        public final double[] hz, power;
+        public final double binWidthHz;
+        Spectrum(double[] hz,double[] power,double binWidthHz){
+            this.hz=hz;this.power=power;this.binWidthHz=binWidthHz;
+        }
+    }
+    /** One-sided Hann periodogram in uncalibrated ADC^2/Hz. */
+    public static Spectrum powerSpectrum(double[] signal,double fs){
+        if(signal==null || signal.length<16 || fs<=0)
+            throw new IllegalArgumentException("Invalid FFT arguments");
+        int n=1;while(n*2<=signal.length && n<8192)n*=2;
+        double[] re=new double[n],im=new double[n];
+        double mean=0;for(int i=0;i<n;i++)mean+=signal[i];mean/=n;
+        double sumW2=0;
+        for(int i=0;i<n;i++){
+            double w=.5-.5*Math.cos(2*Math.PI*i/(n-1));
+            re[i]=(signal[i]-mean)*w;sumW2+=w*w;
+        }
+        for(int i=1,j=0;i<n;i++){
+            int bit=n>>1;
+            while((j&bit)!=0){j^=bit;bit>>=1;}
+            j^=bit;
+            if(i<j){double v=re[i];re[i]=re[j];re[j]=v;}
+        }
+        for(int len=2;len<=n;len<<=1){
+            double angle=-2*Math.PI/len,cs=Math.cos(angle),sn=Math.sin(angle);
+            for(int i=0;i<n;i+=len){
+                double wr=1,wi=0;
+                for(int j=0;j<len/2;j++){
+                    int a=i+j,b=a+len/2;
+                    double tr=wr*re[b]-wi*im[b],ti=wr*im[b]+wi*re[b];
+                    re[b]=re[a]-tr;im[b]=im[a]-ti;
+                    re[a]+=tr;im[a]+=ti;
+                    double nr=wr*cs-wi*sn;
+                    wi=wr*sn+wi*cs;wr=nr;
+                }
+            }
+        }
+        double[] hz=new double[n/2+1],power=new double[n/2+1];
+        for(int k=0;k<=n/2;k++){
+            hz[k]=fs*k/n;
+            power[k]=(re[k]*re[k]+im[k]*im[k])/(fs*sumW2);
+            if(k>0&&k<n/2)power[k]*=2;
+        }
+        return new Spectrum(hz,power,fs/n);
+    }
+    /** Choose first continuous clean window; never stitch across a pause or artifact. */
+    public static Spectrum spectrumOfInterval(double[] x,long[] timeMs,boolean[] bad,
+        int from,int to,double fs,int windowSamples,boolean exclude) {
+        if(x==null||timeMs==null||timeMs.length!=x.length||from<0||to>x.length||from>=to)
+            throw new IllegalArgumentException("Invalid spectrum interval");
+        long limit=Math.max(100L,Math.round(12000.0/fs));
+        int start=from;
+        while(start+windowSamples<=to){
+            boolean valid=true;int failed=start;
+            for(int j=start;j<start+windowSamples;j++){
+                if(!Double.isFinite(x[j])||(exclude&&bad!=null&&bad[j])){
+                    valid=false;failed=j+1;break;
+                }
+                if(j>start&&(timeMs[j]<timeMs[j-1]||timeMs[j]-timeMs[j-1]>limit)){
+                    valid=false;failed=j;break;
+                }
+            }
+            if(valid)return powerSpectrum(Arrays.copyOfRange(x,start,start+windowSamples),fs);
+            start=Math.max(start+1,failed);
+        }
+        return null;
+    }
+
     private static boolean allFinite(double[] a){
         for(double v:a)if(!Double.isFinite(v))return false;
         return true;
