@@ -15,6 +15,12 @@ import java.util.*;
 public final class MainActivity extends Activity {
   private final Handler ui=new Handler(Looper.getMainLooper());
   private final ArrayList<Double> samples=new ArrayList<>();
+  private final ArrayList<Long> times=new ArrayList<>();
+  private final ArrayList<Boolean> artifacts=new ArrayList<>();
+  private final ArrayList<Integer> markerStarts=new ArrayList<>();
+  private LiveEegView trace;
+  private CheckBox excludeArtifacts;
+  private int windowSeconds=4;
   private final ArrayList<Marker> markers=new ArrayList<>();
   private final Random rng=new Random();
   private TextView status, analysis;
@@ -51,6 +57,12 @@ public final class MainActivity extends Activity {
     recordButton=small("Запись",buttons,()->record());
     pauseButton=small("Пауза",buttons,()->pause());
     stopButton=small("Стоп",buttons,()->stopSession());
+    trace=new LiveEegView(this,samples,times,markerStarts);column.addView(trace);
+    excludeArtifacts=new CheckBox(this);
+    excludeArtifacts.setText("Не учитывать возможные артефакты");
+    excludeArtifacts.setChecked(true);column.addView(excludeArtifacts);
+    button("Пометить участок артефактом",column,()->markArtifact());
+    button("Выбрать окно анализа (2 / 4 / 8 с)",column,()->chooseWindow());
     button("Выбрать эталон и способ сравнения",column,()->chooseComparison());
     button("Анализ AR между маркерами",column,()->analyze());
     analysis=label("Метки разделяют интервалы. AR(p) выбирается по BIC.",column);
@@ -170,7 +182,8 @@ public final class MainActivity extends Activity {
         out.write("patient="+(patient.length()==0?"no patient":patient.getText())+"\n");
         out.write("purpose="+purpose.getText()+"\n");
       }
-      samples.clear();markers.clear();number=1;recording=true;paused=false;
+      samples.clear();times.clear();artifacts.clear();markerStarts.clear();markers.clear();number=1;recording=true;paused=false;
+      trace.invalidate();
       status.setText("Сеанс "+id);buttonState();
     }catch(Exception ex){status.setText("Ошибка записи: "+ex.getMessage());}
   }
@@ -180,12 +193,15 @@ public final class MainActivity extends Activity {
     try{
       raw.write(index+","+timestamp+","+adc+","+quality+"\n");
       samples.add((double)adc);
+      times.add(timestamp);
+      artifacts.add(quality >= 50 || Math.abs(adc) > 12000);
+      if(index%32==0)trace.invalidate();
       if(index%512==0){raw.flush();status.setText("ЭЭГ: "+index+" отсчётов");}
     }catch(IOException ex){status.setText("Ошибка файла: "+ex.getMessage());}
   }
   private void mark(){
     if(!recording||paused)return;
-    Marker m=new Marker(number++,samples.size(),System.currentTimeMillis());markers.add(m);
+    Marker m=new Marker(number++,samples.size(),System.currentTimeMillis());markers.add(m);markerStarts.add(m.start);trace.invalidate();
     try{events.write(m.id+","+m.start+","+m.timestamp+"\n");events.flush();}
     catch(IOException ex){status.setText(ex.toString());}
     status.setText("Метка М"+m.id);buttonState();
@@ -210,6 +226,36 @@ public final class MainActivity extends Activity {
             out.write(markers.get(i).id+",\""+fields.get(i).getText().toString().replace("\"","\"\"")+"\"\n");
         }catch(IOException ex){status.setText(ex.toString());}
       }).setNegativeButton("Пропустить",null).show();
+  }
+  private void chooseWindow(){
+    String[] choices={"2 секунды","4 секунды","8 секунд"};
+    int selected=windowSeconds==2?0:(windowSeconds==4?1:2);
+    new AlertDialog.Builder(this).setTitle("Окно анализа AR / спектра")
+      .setSingleChoiceItems(choices,selected,(d,index)->{
+        windowSeconds=index==0?2:(index==1?4:8);
+        d.dismiss();analyze();
+      }).setNegativeButton("Отмена",null).show();
+  }
+  private void markArtifact(){
+    if(recording){status.setText("Отмечайте артефакты после Стоп");return;}
+    if(samples.size()<2){status.setText("Нет данных для отметки");return;}
+    LinearLayout layout=new LinearLayout(this);layout.setOrientation(1);
+    EditText from=field("Начало участка (номер отсчёта)",layout);
+    EditText to=field("Конец участка (номер отсчёта)",layout);
+    from.setInputType(2);to.setInputType(2);
+    new AlertDialog.Builder(this).setTitle("Ручной артефакт")
+      .setView(layout).setPositiveButton("Отметить",(d,w)->{
+        try{
+          int a=Integer.parseInt(from.getText().toString());
+          int b=Integer.parseInt(to.getText().toString());
+          if(a<0 || b>artifacts.size() || a>=b)throw new IllegalArgumentException("Неверные границы");
+          for(int i=a;i<b;i++)artifacts.set(i,true);
+          try(BufferedWriter out=new BufferedWriter(new FileWriter(new File(folder,"manual_artifacts.csv"),true))){
+            out.write(a+","+b+",manual,"+System.currentTimeMillis()+"\\n");
+          }
+          status.setText("Артефакт отмечен, пересчитайте анализ");analyze();
+        }catch(Exception error){status.setText("Ошибка границ: "+error.getMessage());}
+      }).setNegativeButton("Отмена",null).show();
   }
   private void chooseComparison(){
     if(markers.size()<2){analysis.setText("Для выбора эталона требуется не менее двух меток");return;}
