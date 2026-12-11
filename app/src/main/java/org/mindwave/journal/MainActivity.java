@@ -34,7 +34,9 @@ public final class MainActivity extends Activity {
   private int referenceInterval=0;
   private boolean previousComparison=false;
   private double phase=0;
-  private BufferedWriter raw,events,eventJournal;
+  private BufferedWriter raw,events,eventJournal,bandWriter;
+  private final int[] lastBands=new int[8];
+  private int attention=-1,meditation=-1;
   private File folder;
   private static final UUID SPP=UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
   private static class Marker {
@@ -147,6 +149,18 @@ public final class MainActivity extends Activity {
         if(code==0x80&&n==2){
           int value=(short)(((payload[i]&255)<<8)|(payload[i+1]&255));
           ui.post(()->sample(value));
+        }else if(code==0x83&&n==24){
+          int[] powers=new int[8];
+          for(int band=0;band<8;band++){
+            int at=i+band*3;
+            powers[band]=((payload[at]&255)<<16)|((payload[at+1]&255)<<8)|(payload[at+2]&255);
+          }
+          long received=System.currentTimeMillis();
+          ui.post(()->saveBands(powers,received));
+        }else if(code==0x04&&n==1){
+          int v=payload[i]&255;ui.post(()->attention=v);
+        }else if(code==0x05&&n==1){
+          int v=payload[i]&255;ui.post(()->meditation=v);
         }else if(code==0x02&&n==1){
           int q=payload[i]&255;ui.post(()->quality=q);
         }
@@ -180,6 +194,8 @@ public final class MainActivity extends Activity {
       raw=new BufferedWriter(new FileWriter(new File(folder,"raw.csv")));
       events=new BufferedWriter(new FileWriter(new File(folder,"markers.csv")));
       raw.write("index,unix_time_ms,adc,signal_quality\n");
+      bandWriter=new BufferedWriter(new FileWriter(new File(folder,"bands.csv")));
+      bandWriter.write("unix_time_ms,delta,theta,lowAlpha,highAlpha,lowBeta,highBeta,lowGamma,midGamma,attention,meditation,signal_quality\n");
       eventJournal=new BufferedWriter(new FileWriter(new File(folder,"system_events.csv")));
       eventJournal.write("type,unix_time_ms,elapsed_realtime_ns,next_sample_index\n");
       events.write("marker,at_index,unix_time_ms\n");
@@ -204,6 +220,16 @@ public final class MainActivity extends Activity {
       if(index%512==0){raw.flush();status.setText("ЭЭГ: "+index+" отсчётов");}
     }catch(IOException ex){status.setText("Ошибка файла: "+ex.getMessage());}
   }
+  private void saveBands(int[] powers,long received){
+    System.arraycopy(powers,0,lastBands,0,8);
+    if(!recording||paused||bandWriter==null)return;
+    try{
+      bandWriter.write(Long.toString(received));
+      for(int value:powers)bandWriter.write(","+value);
+      bandWriter.write(","+attention+","+meditation+","+quality+"\n");
+      bandWriter.flush();
+    }catch(IOException ex){status.setText("Ошибка данных ритмов: "+ex.getMessage());}
+  }
   private void mark(){
     if(!recording)return;
     Marker m=new Marker(number++,samples.size(),System.currentTimeMillis());markers.add(m);markerStarts.add(m.start);trace.invalidate();
@@ -223,7 +249,7 @@ public final class MainActivity extends Activity {
   private void stopSession(){
     if(!recording)return;
     logEvent("STOP");recording=false;paused=false;
-    try{raw.close();events.close();if(eventJournal!=null)eventJournal.close();}catch(Exception ignored){}
+    try{raw.close();events.close();if(eventJournal!=null)eventJournal.close();if(bandWriter!=null)bandWriter.close();}catch(Exception ignored){}
     buttonState();status.setText("Сеанс сохранён: "+samples.size()+" отсчётов");
     if(!markers.isEmpty())editComments();
   }
