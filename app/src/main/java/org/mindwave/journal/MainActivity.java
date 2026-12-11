@@ -218,6 +218,7 @@ public final class MainActivity extends Activity {
         out.write("study_date="+new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date())+"\n");
         out.write("start_unix_ms="+System.currentTimeMillis()+"\n");
         out.write("zone="+zone.getText()+"\n");
+        out.write("source="+(demo?"DEMO_SYNTHETIC":"MINDWAVE_SPP")+"\n");
       }
       samples.clear();times.clear();artifacts.clear();markerStarts.clear();markers.clear();number=1;recording=true;paused=false;
       trace.invalidate();
