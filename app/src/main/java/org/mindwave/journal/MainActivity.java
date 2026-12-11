@@ -1,0 +1,237 @@
+package org.mindwave.journal;
+
+import android.Manifest;
+import android.app.*;
+import android.bluetooth.*;
+import android.content.pm.PackageManager;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.text.SimpleDateFormat;
+import java.util.*;
+
+/** Rebuildable source prototype; not the original v1.6 package. */
+public final class MainActivity extends Activity {
+  private final Handler ui=new Handler(Looper.getMainLooper());
+  private final ArrayList<Double> samples=new ArrayList<>();
+  private final ArrayList<Marker> markers=new ArrayList<>();
+  private final Random rng=new Random();
+  private TextView status, analysis;
+  private EditText patient, purpose;
+  private Button markButton,recordButton,pauseButton,stopButton;
+  private BluetoothSocket socket;
+  private volatile boolean receiving=false,demo=false;
+  private boolean recording=false,paused=false;
+  private int number=1, quality=-1;
+  private double phase=0;
+  private BufferedWriter raw,events;
+  private File folder;
+  private static final UUID SPP=UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+  private static class Marker {
+    final int id,start;final long timestamp;
+    Marker(int id,int start,long timestamp){this.id=id;this.start=start;this.timestamp=timestamp;}
+  }
+  @Override public void onCreate(Bundle state){
+    super.onCreate(state);
+    ScrollView scroll=new ScrollView(this);
+    LinearLayout column=new LinearLayout(this);
+    column.setPadding(18,18,18,18);column.setOrientation(1);
+    scroll.addView(column);setContentView(scroll);
+    TextView title=new TextView(this);title.setTextSize(23);title.setText("MindWave EEG Journal");column.addView(title);
+    patient=field("Пациент, пусто = no patient",column);
+    purpose=field("Цель исследования",column);
+    status=label("Подключите MindWave Mobile 2 или выберите демо",column);
+    button("Найти сопряжённый MindWave",column,()->scan());
+    button("Демо",column,()->startDemo());
+    LinearLayout buttons=new LinearLayout(this);buttons.setOrientation(0);column.addView(buttons);
+    markButton=small("Метка М1",buttons,()->mark());
+    recordButton=small("Запись",buttons,()->record());
+    pauseButton=small("Пауза",buttons,()->pause());
+    stopButton=small("Стоп",buttons,()->stopSession());
+    button("Анализ AR между маркерами",column,()->analyze());
+    analysis=label("Метки разделяют интервалы. AR(p) выбирается по BIC.",column);
+    buttonState();
+    if(Build.VERSION.SDK_INT>=31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED)
+      requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},5);
+  }
+  private TextView label(String text,LinearLayout box){
+    TextView t=new TextView(this);t.setText(text);t.setTextSize(16);t.setPadding(6,12,6,12);box.addView(t);return t;
+  }
+  private EditText field(String hint,LinearLayout box){
+    EditText e=new EditText(this);e.setHint(hint);e.setSingleLine(true);box.addView(e);return e;
+  }
+  private void button(String caption,LinearLayout box,Runnable action){
+    Button b=new Button(this);b.setText(caption);box.addView(b);b.setOnClickListener(v->action.run());
+  }
+  private Button small(String caption,LinearLayout box,Runnable action){
+    Button b=new Button(this);b.setText(caption);
+    box.addView(b,new LinearLayout.LayoutParams(0,-2,1));
+    b.setOnClickListener(v->action.run());return b;
+  }
+  private void buttonState(){
+    markButton.setEnabled(recording&&!paused);
+    recordButton.setEnabled(!recording||paused);
+    pauseButton.setEnabled(recording&&!paused);
+    stopButton.setEnabled(recording);
+    markButton.setText("Метка М"+number);
+  }
+  private void scan(){
+    try{
+      BluetoothAdapter adapter=BluetoothAdapter.getDefaultAdapter();
+      if(adapter==null||!adapter.isEnabled()){status.setText("Включите Bluetooth");return;}
+      if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)!=PackageManager.PERMISSION_GRANTED){
+        requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},5);return;
+      }
+      ArrayList<BluetoothDevice> devices=new ArrayList<>();
+      ArrayList<String> names=new ArrayList<>();
+      for(BluetoothDevice d:adapter.getBondedDevices()){
+        String n=d.getName();
+        if(n!=null&&(n.toLowerCase(Locale.ROOT).contains("mindwave")||n.toLowerCase(Locale.ROOT).contains("neurosky"))){
+          devices.add(d);names.add(n+" / "+d.getAddress());
+        }
+      }
+      if(devices.isEmpty()){status.setText("Сначала сопрягите MindWave в настройках Android");return;}
+      new AlertDialog.Builder(this).setTitle("Выберите MindWave")
+        .setItems(names.toArray(new String[0]),(dialog,which)->connect(devices.get(which))).show();
+    }catch(Exception ex){status.setText(ex.toString());}
+  }
+  private synchronized void disconnect(){
+    receiving=false;
+    if(socket!=null){try{socket.close();}catch(IOException ignored){}socket=null;}
+  }
+  private void connect(BluetoothDevice device){
+    demo=false;disconnect();receiving=true;status.setText("Соединение...");
+    new Thread(()->{
+      try{
+        BluetoothSocket s=device.createRfcommSocketToServiceRecord(SPP);
+        synchronized(this){socket=s;}
+        s.connect();ui.post(()->status.setText("MindWave подключён"));
+        parse(s.getInputStream());
+      }catch(Exception ex){ui.post(()->status.setText("Связь потеряна: "+ex.getMessage()));}
+    },"mindwave-spp").start();
+  }
+  private void parse(InputStream in)throws IOException {
+    while(receiving){
+      if(in.read()!=0xAA)continue;if(in.read()!=0xAA)continue;
+      int size=in.read();if(size<0)break;if(size>169)continue;
+      byte[] payload=new byte[size];int read=0;
+      while(read<size){int n=in.read(payload,read,size-read);if(n<0)throw new EOFException();read+=n;}
+      int checksum=in.read();int sum=0;
+      for(byte b:payload)sum=(sum+(b&255))&255;
+      if(checksum<0)break;if(((~sum)&255)!=checksum)continue;
+      for(int i=0;i<size;){
+        while(i<size&&(payload[i]&255)==0x55)i++;
+        if(i>=size)break;
+        int code=payload[i++]&255,n=1;
+        if(code>=0x80){if(i>=size)break;n=payload[i++]&255;}
+        if(i+n>size)break;
+        if(code==0x80&&n==2){
+          int value=(short)(((payload[i]&255)<<8)|(payload[i+1]&255));
+          ui.post(()->sample(value));
+        }else if(code==0x02&&n==1){
+          int q=payload[i]&255;ui.post(()->quality=q);
+        }
+        i+=n;
+      }
+    }
+  }
+  private final Runnable demoTick=new Runnable(){
+    @Override public void run(){
+      if(!demo)return;
+      if(recording&&!paused)for(int i=0;i<32;i++){
+        phase+=2*Math.PI*10/512;
+        sample((int)(50*Math.sin(phase)+rng.nextGaussian()*9));
+      }
+      ui.postDelayed(this,62);
+    }
+  };
+  private void startDemo(){
+    disconnect();demo=true;quality=0;status.setText("Демо ЭЭГ (не реальные измерения)");
+    ui.removeCallbacks(demoTick);ui.post(demoTick);
+  }
+  private void record(){
+    if(recording){paused=false;buttonState();status.setText("Запись продолжена");return;}
+    if(!demo&&(socket==null||!socket.isConnected())){
+      status.setText("Подключите гарнитуру или включите демо");return;
+    }
+    try{
+      String id=new SimpleDateFormat("yyyyMMdd_HHmmss",Locale.US).format(new Date());
+      folder=new File(getExternalFilesDir(null),"sessions/"+id);
+      if(!folder.mkdirs())throw new IOException("Не удалось создать каталог");
+      raw=new BufferedWriter(new FileWriter(new File(folder,"raw.csv")));
+      events=new BufferedWriter(new FileWriter(new File(folder,"markers.csv")));
+      raw.write("index,unix_time_ms,adc,signal_quality\n");
+      events.write("marker,at_index,unix_time_ms\n");
+      try(BufferedWriter out=new BufferedWriter(new FileWriter(new File(folder,"metadata.txt")))){
+        out.write("patient="+(patient.length()==0?"no patient":patient.getText())+"\n");
+        out.write("purpose="+purpose.getText()+"\n");
+      }
+      samples.clear();markers.clear();number=1;recording=true;paused=false;
+      status.setText("Сеанс "+id);buttonState();
+    }catch(Exception ex){status.setText("Ошибка записи: "+ex.getMessage());}
+  }
+  private void sample(int adc){
+    if(!recording||paused)return;
+    int index=samples.size();long timestamp=System.currentTimeMillis();
+    try{
+      raw.write(index+","+timestamp+","+adc+","+quality+"\n");
+      samples.add((double)adc);
+      if(index%512==0){raw.flush();status.setText("ЭЭГ: "+index+" отсчётов");}
+    }catch(IOException ex){status.setText("Ошибка файла: "+ex.getMessage());}
+  }
+  private void mark(){
+    if(!recording||paused)return;
+    Marker m=new Marker(number++,samples.size(),System.currentTimeMillis());markers.add(m);
+    try{events.write(m.id+","+m.start+","+m.timestamp+"\n");events.flush();}
+    catch(IOException ex){status.setText(ex.toString());}
+    status.setText("Метка М"+m.id);buttonState();
+  }
+  private void pause(){if(recording){paused=true;status.setText("Пауза");buttonState();}}
+  private void stopSession(){
+    if(!recording)return;
+    recording=false;paused=false;
+    try{raw.close();events.close();}catch(Exception ignored){}
+    buttonState();status.setText("Сеанс сохранён: "+samples.size()+" отсчётов");
+    if(!markers.isEmpty())editComments();
+  }
+  private void editComments(){
+    LinearLayout layout=new LinearLayout(this);layout.setOrientation(1);
+    ArrayList<EditText> fields=new ArrayList<>();
+    for(Marker marker:markers){EditText e=new EditText(this);e.setHint("М"+marker.id+": комментарий к действию");layout.addView(e);fields.add(e);}
+    new AlertDialog.Builder(this).setTitle("Комментарии после записи").setView(layout)
+      .setPositiveButton("Сохранить",(d,w)->{
+        try(BufferedWriter out=new BufferedWriter(new FileWriter(new File(folder,"comments.csv")))){
+          out.write("marker,comment\n");
+          for(int i=0;i<fields.size();i++)
+            out.write(markers.get(i).id+",\""+fields.get(i).getText().toString().replace("\"","\"\"")+"\"\n");
+        }catch(IOException ex){status.setText(ex.toString());}
+      }).setNegativeButton("Пропустить",null).show();
+  }
+  private void analyze(){
+    if(recording){analysis.setText("Остановите запись перед анализом");return;}
+    if(markers.size()<2){analysis.setText("Поставьте не менее двух меток для расчёта интервалов");return;}
+    StringBuilder sb=new StringBuilder("AR(p) по BIC; максимум p=20.\n");
+    Integer base=null;
+    for(int i=0;i<markers.size()-1;i++){
+      Marker a=markers.get(i),b=markers.get(i+1);
+      int n=b.start-a.start;
+      if(n<140){sb.append("М").append(a.id).append("–М").append(b.id).append(": мало отсчётов\n");continue;}
+      double[] part=new double[n];
+      for(int j=0;j<n;j++)part[j]=samples.get(a.start+j);
+      try{
+        ArAnalysis.Result result=ArAnalysis.select(part,20);
+        if(base==null)base=result.order;
+        sb.append("М").append(a.id).append("–М").append(b.id)
+          .append(": AR(").append(result.order).append("), Δ к базовому = ")
+          .append(result.order-base).append("\n");
+      }catch(Exception ex){sb.append(ex.getMessage()).append("\n");}
+    }
+    sb.append("Исследовательские оценки, не медицинское заключение.");
+    analysis.setText(sb.toString());
+  }
+  @Override protected void onDestroy(){
+    if(recording)stopSession();demo=false;ui.removeCallbacks(demoTick);
+    disconnect();super.onDestroy();
+  }
+}
