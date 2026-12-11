@@ -19,6 +19,7 @@ public final class MainActivity extends Activity {
   private final ArrayList<Boolean> artifacts=new ArrayList<>();
   private final ArrayList<Integer> markerStarts=new ArrayList<>();
   private LiveEegView trace;
+  private BandPowerView bandView;
   private CheckBox excludeArtifacts;
   private int windowSeconds=4;
   private final ArrayList<Marker> markers=new ArrayList<>();
@@ -61,6 +62,7 @@ public final class MainActivity extends Activity {
     pauseButton=small("Пауза",buttons,()->pause());
     stopButton=small("Стоп",buttons,()->stopSession());
     trace=new LiveEegView(this,samples,times,markerStarts);column.addView(trace);
+    bandView=new BandPowerView(this,lastBands);column.addView(bandView);
     excludeArtifacts=new CheckBox(this);
     excludeArtifacts.setText("Не учитывать возможные артефакты");
     excludeArtifacts.setChecked(true);column.addView(excludeArtifacts);
@@ -222,6 +224,7 @@ public final class MainActivity extends Activity {
   }
   private void saveBands(int[] powers,long received){
     System.arraycopy(powers,0,lastBands,0,8);
+    if(bandView!=null)bandView.invalidate();
     if(!recording||paused||bandWriter==null)return;
     try{
       bandWriter.write(Long.toString(received));
