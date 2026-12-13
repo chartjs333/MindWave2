@@ -33,8 +33,16 @@ public final class SignalAnalysis {
     public static IntervalReport analyzeInterval(
             double[] eeg, long[] unixTimeMs, boolean[] artifact, int from, int to,
             double sampleRateHz, int windowSamples, int maxArOrder, boolean excludeArtifacts) {
+        return analyzeInterval(eeg,unixTimeMs,artifact,null,from,to,sampleRateHz,
+                windowSamples,maxArOrder,excludeArtifacts);
+    }
+
+    public static IntervalReport analyzeInterval(
+            double[] eeg, long[] unixTimeMs, boolean[] artifact, int[] segmentIds, int from, int to,
+            double sampleRateHz, int windowSamples, int maxArOrder, boolean excludeArtifacts) {
         if(eeg == null || unixTimeMs == null || eeg.length != unixTimeMs.length ||
-           artifact != null && artifact.length != eeg.length)
+           artifact != null && artifact.length != eeg.length ||
+           segmentIds != null && segmentIds.length != eeg.length)
             throw new IllegalArgumentException("Arrays have incompatible lengths");
         if(from < 0 || to > eeg.length || from >= to)
             throw new IllegalArgumentException("Invalid marker boundaries");
@@ -51,7 +59,8 @@ public final class SignalAnalysis {
             boolean gap=i==to;
             if(!gap) gap=!Double.isFinite(eeg[i]) ||
                     unixTimeMs[i] < unixTimeMs[i-1] ||
-                    unixTimeMs[i]-unixTimeMs[i-1] > gapLimitMs;
+                    unixTimeMs[i]-unixTimeMs[i-1] > gapLimitMs ||
+                    (segmentIds!=null && segmentIds[i]!=segmentIds[i-1]);
             if(!gap && excludeArtifacts && artifact != null)
                 gap=artifact[i]||artifact[i-1];
             if(!gap) continue;
@@ -195,7 +204,13 @@ public final class SignalAnalysis {
     /** Choose first continuous clean window; never stitch across a pause or artifact. */
     public static Spectrum spectrumOfInterval(double[] x,long[] timeMs,boolean[] bad,
         int from,int to,double fs,int windowSamples,boolean exclude) {
-        if(x==null||timeMs==null||timeMs.length!=x.length||from<0||to>x.length||from>=to)
+        return spectrumOfInterval(x,timeMs,bad,null,from,to,fs,windowSamples,exclude);
+    }
+
+    public static Spectrum spectrumOfInterval(double[] x,long[] timeMs,boolean[] bad,int[] segmentIds,
+        int from,int to,double fs,int windowSamples,boolean exclude) {
+        if(x==null||timeMs==null||timeMs.length!=x.length||
+            segmentIds!=null&&segmentIds.length!=x.length||from<0||to>x.length||from>=to)
             throw new IllegalArgumentException("Invalid spectrum interval");
         long limit=Math.max(100L,Math.round(12000.0/fs));
         int start=from;
@@ -205,7 +220,8 @@ public final class SignalAnalysis {
                 if(!Double.isFinite(x[j])||(exclude&&bad!=null&&bad[j])){
                     valid=false;failed=j+1;break;
                 }
-                if(j>start&&(timeMs[j]<timeMs[j-1]||timeMs[j]-timeMs[j-1]>limit)){
+                if(j>start&&(timeMs[j]<timeMs[j-1]||timeMs[j]-timeMs[j-1]>limit||
+                    segmentIds!=null&&segmentIds[j]!=segmentIds[j-1])){
                     valid=false;failed=j;break;
                 }
             }
