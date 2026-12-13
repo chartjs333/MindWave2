@@ -476,9 +476,9 @@ public final class MainActivity extends Activity {
         int fromA=a.markers.get(i).sample,toA=a.markers.get(i+1).sample;
         int fromB=b.markers.get(j).sample,toB=b.markers.get(j+1).sample;
         SignalAnalysis.Spectrum spectrumA=SignalAnalysis.spectrumOfInterval(
-          a.eeg,a.unixTimeMs,a.suspectedArtifacts,fromA,toA,512,512*sec,exclude);
+          a.eeg,a.unixTimeMs,a.suspectedArtifacts,a.segmentIds,fromA,toA,512,512*sec,exclude);
         SignalAnalysis.Spectrum spectrumB=SignalAnalysis.spectrumOfInterval(
-          b.eeg,b.unixTimeMs,b.suspectedArtifacts,fromB,toB,512,512*sec,exclude);
+          b.eeg,b.unixTimeMs,b.suspectedArtifacts,b.segmentIds,fromB,toB,512,512*sec,exclude);
         StringBuilder output=new StringBuilder("Сравнение "+a.patient+"\n");
         output.append("A: ").append(a.id).append(" / ").append(a.intervalName(i)).append("\n");
         output.append("B: ").append(b.id).append(" / ").append(b.intervalName(j)).append("\n");
