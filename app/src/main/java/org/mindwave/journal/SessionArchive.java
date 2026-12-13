@@ -24,12 +24,14 @@ public final class SessionArchive {
         public final double[] eeg;
         public final long[] unixTimeMs;
         public final boolean[] suspectedArtifacts;
+        public final int[] segmentIds;
         public final List<Boundary> markers;
         Session(String id,String patient,String purpose,String source,
-                double[] eeg,long[] unixTimeMs,boolean[] suspectedArtifacts,
+                double[] eeg,long[] unixTimeMs,boolean[] suspectedArtifacts,int[] segmentIds,
                 List<Boundary> markers){
             this.id=id;this.patient=patient;this.purpose=purpose;this.source=source;
             this.eeg=eeg;this.unixTimeMs=unixTimeMs;this.suspectedArtifacts=suspectedArtifacts;
+            this.segmentIds=segmentIds;
             this.markers=markers;
         }
         public String intervalName(int index){
@@ -38,7 +40,7 @@ public final class SessionArchive {
         public SignalAnalysis.IntervalReport analyze(int index,int windowSec,int maxOrder,boolean exclude){
             if(index<0 || index>=markers.size()-1)throw new IllegalArgumentException("Invalid interval");
             int from=markers.get(index).sample,to=markers.get(index+1).sample;
-            return SignalAnalysis.analyzeInterval(eeg,unixTimeMs,suspectedArtifacts,from,to,
+            return SignalAnalysis.analyzeInterval(eeg,unixTimeMs,suspectedArtifacts,segmentIds,from,to,
                 512,windowSec*512,maxOrder,exclude);
         }
     }
@@ -94,6 +96,20 @@ public final class SessionArchive {
         int n=values.size();
         double[] eeg=new double[n];long[] t=new long[n];boolean[] a=new boolean[n];
         for(int i=0;i<n;i++){eeg[i]=values.get(i);t[i]=times.get(i);a[i]=flags.get(i);}
+        int[] segments=new int[n];
+        File segFile=new File(dir,"segments.csv");
+        if(segFile.isFile())try(BufferedReader r=new BufferedReader(new FileReader(segFile))){
+            r.readLine();
+            String line;
+            while((line=r.readLine())!=null){
+                String[] c=line.split(",",-1);
+                if(c.length<2)continue;
+                try{
+                    int idx=Integer.parseInt(c[0]),segment=Integer.parseInt(c[1]);
+                    if(idx>=0&&idx<n)segments[idx]=segment;
+                }catch(NumberFormatException ignored){}
+            }
+        }
         File manual=new File(dir,"manual_artifacts.csv");
         if(manual.isFile())try(BufferedReader r=new BufferedReader(new FileReader(manual))){
             String line;while((line=r.readLine())!=null){
@@ -127,6 +143,6 @@ public final class SessionArchive {
                 else if(line.startsWith("source="))source=line.substring(7);
             }
         }
-        return new Session(dir.getName(),getPatient(dir),purpose,source,eeg,t,a,marks);
+        return new Session(dir.getName(),getPatient(dir),purpose,source,eeg,t,a,segments,marks);
     }
 }
