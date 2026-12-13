@@ -65,6 +65,23 @@ public class SignalAnalysisTest {
         assertNull(SignalAnalysis.spectrumOfInterval(x,ts,null,1024,3072,512,2048,false));
     }
 
+    @Test public void doesNotJoinDifferentSegmentIdsEvenWithoutTimestampGap() {
+        int n=1536;double[] eeg=new double[n];long[] t=new long[n];int[] segments=new int[n];
+        for(int i=0;i<n;i++){
+            eeg[i]=15*Math.sin(2*Math.PI*9*i/512.0);
+            t[i]=1765400000000L+Math.round(i*1000.0/512.0);
+            segments[i]=i<512?1:(i<1024?2:3);
+        }
+        SignalAnalysis.IntervalReport a=SignalAnalysis.analyzeInterval(
+            eeg,t,null,segments,0,n,512,512,8,false);
+        SignalAnalysis.IntervalReport b=SignalAnalysis.analyzeInterval(
+            eeg,t,null,0,n,512,512,8,false);
+        assertEquals(3,a.acceptedWindows);
+        assertEquals(5,b.acceptedWindows);
+        assertNull(SignalAnalysis.spectrumOfInterval(
+            eeg,t,null,segments,320,900,512,512,false));
+    }
+
     @Test(expected=IllegalArgumentException.class)
     public void rejectsMismatchedTimeArrays() {
         SignalAnalysis.analyzeInterval(new double[100],new long[80],null,0,100,512,512,10,false);
