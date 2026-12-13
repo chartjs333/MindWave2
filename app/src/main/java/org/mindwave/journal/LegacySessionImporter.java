@@ -105,6 +105,7 @@ public final class LegacySessionImporter {
             // Keep a direct top-level copy of bands.csv for future band comparison.
             File originalBands=new File(sourceFolder,"bands.csv");
             if(originalBands.isFile())copy(originalBands,new File(stage,"legacy_bands.csv"));
+            deleteTree(unpacked); // archive remains byte-for-byte in original_export.zip
             File target=new File(sessionsRoot,"LEGACY_"+(source.equals("DEMO_SYNTHETIC")?"DEMO_":"EEG_")+uid);
             if(!stage.renameTo(target))throw new IOException("Cannot finalize imported session");
             return new Result(target,info.samples,nmarkers,source,info.absolute);
@@ -153,7 +154,7 @@ public final class LegacySessionImporter {
                     time=utc;absolute=true;
                 } else {
                     // Relative fallback: do not silently invent the recording date.
-                    time=Math.round(elapsed*1000.0);
+                    time=(baseMillis==null?0:baseMillis)+Math.round(elapsed*1000.0);
                 }
                 int poor=(int)parseDouble(cell(cells,qualityCol),-1);
                 int segment=(int)parseDouble(cell(cells,segmentCol),0);
@@ -167,9 +168,11 @@ public final class LegacySessionImporter {
         return new RawInfo(count,baseMillis==null?0:baseMillis,absolute);
     }
     private static int convertMarkers(File source,File dest,int totalSamples,long startMs) throws IOException {
-        ArrayList<int[]> boundaries=new ArrayList<>();
-        boundaries.add(new int[]{0,0});
+        // Preserve event-time semantics, including undo; original events remain in original_export.zip.
+        ArrayList<long[]> boundaries=new ArrayList<>();
+        boundaries.add(new long[]{0,0,startMs});
         int endIndex=totalSamples,maxId=0;
+        long endTime=startMs;
         if(source.isFile())try(BufferedReader in=new BufferedReader(new InputStreamReader(
                 new FileInputStream(source),StandardCharsets.UTF_8))){
             String header=in.readLine();
@@ -177,6 +180,8 @@ public final class LegacySessionImporter {
                 Map<String,Integer> cols=columns(parseCsv(header));
                 int eventCol=require(cols,"event"), idCol=require(cols,"marker_id");
                 int indexCol=require(cols,"next_sample_index");
+                int secondsCol=cols.containsKey("t_s")?cols.get("t_s"):-1;
+                int utcCol=cols.containsKey("utc")?cols.get("utc"):-1;
                 String line;
                 while((line=in.readLine())!=null){
                     List<String> row=parseCsv(line);
@@ -184,23 +189,30 @@ public final class LegacySessionImporter {
                     int id=(int)parseDouble(cell(row,idCol),0);
                     int at=(int)parseDouble(cell(row,indexCol),0);
                     at=Math.max(0,Math.min(totalSamples,at));
-                    if(event.equals("mark")){
-                        if(id>0){maxId=Math.max(maxId,id);boundaries.add(new int[]{id,at});}
+                    Long absolute=utcCol<0?null:parseUtc(cell(row,utcCol));
+                    long timestamp=absolute==null?
+                        startMs+Math.round(parseDouble(cell(row,secondsCol),0)*1000):absolute;
+                    if(event.equals("start")){
+                        boundaries.set(0,new long[]{0,at,timestamp});
+                    }else if(event.equals("mark")){
+                        if(id>0){maxId=Math.max(maxId,id);boundaries.add(new long[]{id,at,timestamp});}
                     } else if(event.equals("undo")){
                         for(int i=boundaries.size()-1;i>=1;i--)
                             if(id==0||boundaries.get(i)[0]==id){boundaries.remove(i);break;}
-                    } else if(event.equals("stop"))endIndex=at;
+                    } else if(event.equals("stop")){
+                        endIndex=at;endTime=timestamp;
+                    }
                 }
             }
         }
-        final int stopId=maxId+1;
-        boundaries.add(new int[]{stopId,endIndex});
-        Collections.sort(boundaries,(a,b)->Integer.compare(a[1],b[1]));
+        long[] stop=new long[]{maxId+1,endIndex,endTime};
+        boundaries.add(stop);
+        Collections.sort(boundaries,(a,b)->Long.compare(a[1],b[1]));
         try(BufferedWriter out=new BufferedWriter(new OutputStreamWriter(
                 new FileOutputStream(dest),StandardCharsets.UTF_8))){
             out.write("marker,at_index,unix_time_ms\n");
-            for(int[] edge:boundaries)
-                out.write(edge[0]+","+edge[1]+","+startMs+"\n");
+            for(long[] edge:boundaries)
+                out.write(edge[0]+","+edge[1]+","+edge[2]+"\n");
         }
         return boundaries.size();
     }
