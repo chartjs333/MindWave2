@@ -45,6 +45,7 @@ public final class MainActivity extends Activity {
   private File folder;
   private File selectedExportFolder;
   private static final int EXPORT_ZIP_REQUEST=701;
+  private static final int IMPORT_LEGACY_ZIP_REQUEST=702;
   private static final UUID SPP=UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
   private static class Marker {
     final int id,start;final long timestamp;
@@ -82,6 +83,7 @@ public final class MainActivity extends Activity {
     button("Анализ AR между маркерами",column,()->analyze());
     button("Сравнить интервалы из двух сеансов",column,()->chooseArchiveComparison());
     button("Экспорт сеанса в ZIP",column,()->chooseExportSession());
+    button("Импорт оригинального сеанса 1.5/1.6 из ZIP",column,()->chooseLegacyImport());
     analysis=label("Метки разделяют интервалы. AR(p) выбирается по BIC.",column);
     spectrumPanel=new LinearLayout(this);spectrumPanel.setOrientation(1);column.addView(spectrumPanel);
     buttonState();
@@ -347,6 +349,33 @@ public final class MainActivity extends Activity {
           }).setNegativeButton("Отмена",null).show();
       }).setNegativeButton("Отмена",null).show();
   }
+  private void chooseLegacyImport(){
+    if(recording){status.setText("Для импорта завершите запись");return;}
+    Intent select=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+    select.addCategory(Intent.CATEGORY_OPENABLE);
+    select.setType("application/zip");
+    select.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/zip","application/x-zip-compressed","application/octet-stream"});
+    startActivityForResult(select,IMPORT_LEGACY_ZIP_REQUEST);
+  }
+  private void importLegacy(Uri file){
+    String currentPatient=patient.getText().toString().trim();
+    if(currentPatient.isEmpty())currentPatient="no patient";
+    final String patientId=currentPatient;
+    status.setText("Читаю оригинальный ZIP без изменения данных...");
+    new Thread(()->{
+      try(InputStream in=getContentResolver().openInputStream(file)){
+        if(in==null)throw new IOException("Файл недоступен");
+        LegacySessionImporter.Result imported=LegacySessionImporter.importZip(in,
+          new File(getExternalFilesDir(null),"sessions"),patientId);
+        ui.post(()->{
+          status.setText("Импорт: "+imported.samples+" отсчётов, "+imported.markerBoundaries+
+            " границ, пациент "+patientId+"; оригинальный ZIP сохранён");
+          if(!imported.absoluteTimestamps)
+            analysis.setText("В исходном CSV не удалось подтвердить абсолютное время. Исходный ZIP сохранён; проверьте часы сеанса до анализа.");
+        });
+      }catch(Exception ex){ui.post(()->status.setText("Ошибка импорта: "+ex.getMessage()));}
+    },"legacy-import").start();
+  }
   private void chooseExportSession(){
     String patientId=patient.getText().toString().trim();
     if(patientId.isEmpty())patientId="no patient";
@@ -367,6 +396,10 @@ public final class MainActivity extends Activity {
   }
   @Override protected void onActivityResult(int request,int result,Intent data){
     super.onActivityResult(request,result,data);
+    if(request==IMPORT_LEGACY_ZIP_REQUEST){
+      if(result==RESULT_OK&&data!=null&&data.getData()!=null)importLegacy(data.getData());
+      return;
+    }
     if(request!=EXPORT_ZIP_REQUEST||result!=RESULT_OK||data==null||
         data.getData()==null||selectedExportFolder==null)return;
     Uri destination=data.getData();File source=selectedExportFolder;
