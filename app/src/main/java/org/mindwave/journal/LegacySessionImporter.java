@@ -93,13 +93,13 @@ public final class LegacySessionImporter {
             String source=detectSource(sourceFolder);
             try(BufferedWriter out=new BufferedWriter(new OutputStreamWriter(
                     new FileOutputStream(new File(stage,"metadata.txt")),StandardCharsets.UTF_8))){
-                out.write("patient="+patientName.replace("\\n"," ")+"\\n");
-                out.write("purpose=Imported from original EEG Journal\\n");
-                out.write("source="+source+"\\n");
-                out.write("legacy_format=EEG_Journal_v1.5_v1.6\\n");
-                out.write("legacy_timestamps_absolute="+info.absolute+"\\n");
-                out.write("legacy_samples="+info.samples+"\\n");
-                out.write("legacy_preserved_archive=original_export.zip\\n");
+                out.write("patient="+patientName.replace("\n"," ")+"\n");
+                out.write("purpose=Imported from original EEG Journal\n");
+                out.write("source="+source+"\n");
+                out.write("legacy_format=EEG_Journal_v1.5_v1.6\n");
+                out.write("legacy_timestamps_absolute="+info.absolute+"\n");
+                out.write("legacy_samples="+info.samples+"\n");
+                out.write("legacy_preserved_archive=original_export.zip\n");
             }
             // Copies of proprietary bands, gaps and annotations are preserved in original_export.zip.
             // Keep a direct top-level copy of bands.csv for future band comparison.
@@ -135,8 +135,8 @@ public final class LegacySessionImporter {
             int utcCol=cols.containsKey("recv_utc")?cols.get("recv_utc"):-1;
             int qualityCol=cols.containsKey("poor_signal")?cols.get("poor_signal"):-1;
             int segmentCol=cols.containsKey("segment_id")?cols.get("segment_id"):-1;
-            out.write("index,unix_time_ms,adc,signal_quality\\n");
-            segments.write("index,segment_id\\n");
+            out.write("index,unix_time_ms,adc,signal_quality\n");
+            segments.write("index,segment_id\n");
             String line;
             while((line=in.readLine())!=null){
                 if(line.isEmpty())continue;
@@ -157,8 +157,8 @@ public final class LegacySessionImporter {
                 }
                 int poor=(int)parseDouble(cell(cells,qualityCol),-1);
                 int segment=(int)parseDouble(cell(cells,segmentCol),0);
-                out.write(count+","+time+","+eeg+","+poor+"\\n");
-                segments.write(count+","+segment+"\\n");
+                out.write(count+","+time+","+eeg+","+poor+"\n");
+                segments.write(count+","+segment+"\n");
                 count++;
                 if(count>50_000_000)throw new IOException("Too many samples for import");
             }
@@ -198,9 +198,9 @@ public final class LegacySessionImporter {
         Collections.sort(boundaries,(a,b)->Integer.compare(a[1],b[1]));
         try(BufferedWriter out=new BufferedWriter(new OutputStreamWriter(
                 new FileOutputStream(dest),StandardCharsets.UTF_8))){
-            out.write("marker,at_index,unix_time_ms\\n");
+            out.write("marker,at_index,unix_time_ms\n");
             for(int[] edge:boundaries)
-                out.write(edge[0]+","+edge[1]+","+startMs+"\\n");
+                out.write(edge[0]+","+edge[1]+","+startMs+"\n");
         }
         return boundaries.size();
     }
